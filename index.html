@@ -54,7 +54,7 @@ a{color:var(--acc)}
 </style>
 </head>
 <body>
-<header><h1>Carnet de trouvailles</h1><span id="gps">GPS…</span></header>
+<header><h1>Carnet de trouvailles</h1><div style="text-align:right"><span id="gps">GPS…</span><div id="sync" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div></header>
 <nav id="nav"></nav>
 <main id="main"></main>
 <div id="toast"></div>
@@ -74,7 +74,7 @@ let samples=[],DB,finds=[],tab='list',filt={q:'',cat:'',per:'',site:''},urls={},
 /* ---------- stockage IndexedDB ---------- */
 const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('carnet',1);r.onupgradeneeded=()=>r.result.createObjectStore('finds',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const tx=(m,fn)=>new Promise((res,rej)=>{const t=DB.transaction('finds',m),r=fn(t.objectStore('finds'));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
-const dbAll=()=>tx('readonly',s=>s.getAll()),dbPut=f=>tx('readwrite',s=>s.put(f)),dbDel=id=>tx('readwrite',s=>s.delete(id));
+const dbAll=()=>tx('readonly',s=>s.getAll()),dbPut=f=>tx('readwrite',s=>s.put(f)).then(r=>{syncSoon();return r}),dbDel=id=>tx('readwrite',s=>s.delete(id)).then(r=>{syncSoon();return r});
 async function load(){finds=(await dbAll()).sort((a,b)=>b.ts-a.ts)}
 function purl(f){if(!f.photo)return'';return urls[f.id]||(urls[f.id]=URL.createObjectURL(f.photo))}
 
@@ -271,34 +271,81 @@ function zipStore(files){
   return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type:'application/vnd.google-earth.kmz'});
 }
 const KC={'Pièce':'ff2a8ac4','Artefact':'ff8a7a3a','Merdouille':'ff8a8a8a','':'ff2a8ac4'};
-async function kmz(){
-  toast('Préparation du KMZ…');
-  const x=s=>String(s??'').replace(/]]>/g,']] >'),files=[],enc=new TextEncoder();
-  const groups={};
+async function kmlDoc(imgFor){
+  const x=s=>String(s??'').replace(/]]>/g,']] >'),groups={};
   for(const f of finds.filter(f=>f.lat!=null)){
-    let img='';
-    if(f.photo){const n='photos/'+f.id+'.jpg';files.push({name:n,data:new Uint8Array(await f.photo.arrayBuffer())});img=`<img src="${n}" width="320"/><br/>`}
+    const img=imgFor?await imgFor(f):'';
     const d=[f.period&&'Période : '+f.period,f.material&&'Matériau : '+f.material,f.depth!==''&&f.depth!=null&&'Profondeur : '+f.depth+' cm',f.site&&'Site : '+f.site,f.notes].filter(Boolean).join('<br/>');
     const nm=f.title||[f.cat,f.period].filter(Boolean).join(' · ')||'Trouvaille';
     (groups[f.cat||'À classer']??=[]).push(`<Placemark><name>${esc(nm)}</name><description><![CDATA[${img}${x(fmtD(f.ts))}<br/>${x(d)}]]></description><TimeStamp><when>${isoD(f.ts)}</when></TimeStamp><styleUrl>#s${f.cat||''}</styleUrl><Point><coordinates>${f.lon},${f.lat},0</coordinates></Point></Placemark>`);
   }
   const styles=Object.keys(KC).map(k=>`<Style id="s${k}"><IconStyle><color>${KC[k]}</color><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/pushpin/wht-pushpin.png</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`).join('');
   const body=Object.entries(groups).map(([g,a])=>`<Folder><name>${esc(g)} (${a.length})</name>${a.join('')}</Folder>`).join('');
-  const kml=`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Carnet de trouvailles</name>${styles}${body}</Document></kml>`;
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Carnet de trouvailles</name>${styles}${body}</Document></kml>`;
+}
+async function kmz(){
+  toast('Préparation du KMZ…');
+  const files=[],enc=new TextEncoder();
+  const kml=await kmlDoc(async f=>{if(!f.photo)return'';const n='photos/'+f.id+'.jpg';files.push({name:n,data:new Uint8Array(await f.photo.arrayBuffer())});return `<img src="${n}" width="320"/><br/>`});
   files.unshift({name:'doc.kml',data:enc.encode(kml)});
   $('#toast').style.display='none';
   await out('carnet-trouvailles.kmz','application/vnd.google-earth.kmz',zipStore(files));
+}
+
+/* ---------- synchro automatique vers Google Earth Pro (gist secret) ---------- */
+let gh=null;try{gh=JSON.parse(localStorage.getItem('gh')||'null')}catch(e){}
+let syncT=null,dirty=false,thumbs={},syncMsg='';
+const GURL=()=>gh?`https://gist.githubusercontent.com/${gh.owner}/${gh.id}/raw/carnet.kml`:'';
+function setSync(t){syncMsg=t;const e=$('#sync');if(e)e.textContent=gh?t:''}
+function thumb(blob){
+  return new Promise(res=>{const img=new Image(),u=URL.createObjectURL(blob);
+    img.onload=()=>{const k=Math.min(1,240/Math.max(img.width,img.height)),c=document.createElement('canvas');c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);
+      c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.6))};
+    img.onerror=()=>res('');img.src=u});
+}
+const thumbImg=async f=>{if(!f.photo)return'';if(thumbs[f.id]===undefined)thumbs[f.id]=await thumb(f.photo);return thumbs[f.id]?`<img src="${thumbs[f.id]}" width="240"/><br/>`:''};
+async function ghApi(method,path,body){
+  const r=await fetch('https://api.github.com'+path,{method,headers:{Authorization:'Bearer '+gh.token,Accept:'application/vnd.github+json','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
+  if(!r.ok)throw new Error(String(r.status));return r.json();
+}
+function syncSoon(){if(!gh)return;dirty=true;setSync('☁︎ en attente…');clearTimeout(syncT);syncT=setTimeout(doSync,3000)}
+async function doSync(){
+  if(!gh||!dirty)return;
+  if(!navigator.onLine){setSync('☁︎ hors ligne, en attente');return}
+  try{const kml=await kmlDoc(thumbImg);await ghApi('PATCH','/gists/'+gh.id,{files:{'carnet.kml':{content:kml}}});dirty=false;
+    setSync('☁︎ synchro '+new Date().toLocaleTimeString('fr-BE',{timeStyle:'short'}))}
+  catch(e){setSync(e.message==='401'?'☁︎ jeton refusé':'☁︎ erreur, nouvel essai')}
+}
+setInterval(()=>{if(dirty&&gh)doSync()},60000);
+addEventListener('online',()=>{if(dirty)doSync()});
+async function enableSync(token){
+  gh={token};
+  try{const r=await ghApi('POST','/gists',{description:'Carnet de trouvailles',public:false,files:{'carnet.kml':{content:await kmlDoc(thumbImg)}}});
+    gh={token,id:r.id,owner:r.owner.login};localStorage.setItem('gh',JSON.stringify(gh));dirty=false;setSync('☁︎ synchro active');render();toast('✅ Synchro activée',3000)}
+  catch(e){gh=null;toast(e.message==='401'?'Jeton refusé (droit « gist » requis)':'Échec : '+e.message,5000)}
+}
+function disableSync(){gh=null;try{localStorage.removeItem('gh')}catch(e){}setSync('');render()}
+async function geLink(){
+  const kml=`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><NetworkLink><name>Trouvailles (iPhone)</name><open>1</open><Link><href>${GURL()}</href><refreshMode>onInterval</refreshMode><refreshInterval>60</refreshInterval></Link></NetworkLink></kml>`;
+  await out('Trouvailles-iPhone.kml','application/vnd.google-earth.kml+xml',kml);
 }
 function viewExp(){
   return `<p class="note" style="margin-top:0">${finds.length} trouvaille(s), stockées uniquement sur cet iPhone. Fais une sauvegarde de temps en temps.</p>
   <div class="bar"><button class="btn pri" id="x-bk" style="flex:1">Sauvegarde complète (photos)</button></div>
   <div class="bar"><button class="btn" id="x-imp" style="flex:1">Restaurer une sauvegarde</button></div>
-  <div class="bar"><button class="btn pri" id="x-kmz" style="flex:1">Export Google Earth (KMZ)</button></div>
+  <div class="h">Google Earth Pro sur Mac : synchro automatique</div>
+  ${gh?`<div class="note">${esc(syncMsg||'☁︎ synchro active')}</div><div class="bar"><button class="btn pri" id="g-link" style="flex:1">Lien Google Earth (à ouvrir une fois sur le Mac)</button><button class="btn" id="g-off">Désactiver</button></div>`
+  :`<div class="note">1) <a href="https://github.com/settings/tokens/new?scopes=gist&description=Carnet%20trouvailles">Crée un jeton GitHub</a> (case « gist » seule, durée « No expiration »). 2) Colle-le ici :</div><div class="bar"><input id="g-tok" autocomplete="off" autocapitalize="off" placeholder="ghp_…"><button class="btn pri" id="g-on">Activer</button></div>
+  <div class="note">Les positions sont envoyées dans un gist GitHub <b>secret</b> : invisible dans les recherches, mais lisible par quiconque connaît son lien.</div>`}
+  <div class="h">Fichier complet</div>
+  <div class="bar"><button class="btn" id="x-kmz" style="flex:1">Export Google Earth (KMZ avec photos)</button></div>
   <div class="bar"><button class="btn" id="x-csv" style="flex:1">Export CSV</button><button class="btn" id="x-gpx" style="flex:1">Export GPX</button></div>
   <div class="note">Le menu de partage iOS s'ouvre : choisis « Enregistrer dans Fichiers » ou AirDrop vers ton Mac. Le KMZ (photos incluses) s'ouvre dans Google Earth Pro.</div>`;
 }
 function bindExp(){
-  $('#x-bk').onclick=backup;$('#x-kmz').onclick=kmz;$('#x-imp').onclick=()=>$('#imp').click();
+  $('#x-bk').onclick=backup;$('#x-kmz').onclick=kmz;
+  if(gh){$('#g-link').onclick=geLink;$('#g-off').onclick=disableSync}
+  else $('#g-on').onclick=()=>{const t=$('#g-tok').value.trim();if(t)enableSync(t)};$('#x-imp').onclick=()=>$('#imp').click();
   $('#x-csv').onclick=()=>out('trouvailles.csv','text/csv',csv());$('#x-gpx').onclick=()=>out('trouvailles.gpx','application/gpx+xml',gpx());
 }
 
@@ -313,7 +360,7 @@ function render(){
 }
 (async function(){
   try{DB=await openDB();await load()}catch(e){toast('Stockage indisponible',0)}
-  render();showGps();startGps();
+  render();showGps();startGps();if(gh){dirty=true;doSync()}
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
   if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')showGps()});
