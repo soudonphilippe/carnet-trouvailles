@@ -47,6 +47,7 @@ details{margin:6px 0}summary{padding:10px 0;color:var(--mut);cursor:pointer}
 #sheet .in{background:var(--bg);margin:calc(env(safe-area-inset-top) + 10px) auto 20px;max-width:560px;border-radius:16px;padding:14px;width:calc(100% - 20px)}
 .g{display:grid;grid-template-columns:1fr 1fr;gap:10px}.g .w{grid-column:1/-1}
 label{display:flex;flex-direction:column;font-size:13px;color:var(--mut);gap:3px}
+#map{position:relative;z-index:0;isolation:isolate}
 svg{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
 .note{color:var(--mut);font-size:13px;margin:8px 0}
 a{color:var(--acc)}
@@ -220,12 +221,16 @@ function bindMap(){
   LM=L.map('map').setView(v.c,v.z);
   L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,maxNativeZoom:17,subdomains:'abc',attribution:'© OpenTopoMap, © OpenStreetMap'}).addTo(LM);
   let fer=null;if(ferOn)fer=new L.TileLayer.ArcExport(FER,{opacity:opa/100,maxZoom:19,attribution:'Ferraris © SPW'}).addTo(LM);
-  pts.forEach(f=>L.circleMarker([f.lat,f.lon],{radius:10,color:'#fff',weight:2,fillColor:CATS[f.cat]||'#c48a2a',fillOpacity:1}).addTo(LM).on('click',()=>openEdit(f.id)));
-  if(fix)L.circleMarker([fix.lat,fix.lon],{radius:7,color:'#fff',weight:3,fillColor:'#2a7be4',fillOpacity:1}).addTo(LM);
+  let mErr='';
+  try{
+    const dot=(c,r)=>L.divIcon({className:'',iconSize:[2*r,2*r],iconAnchor:[r,r],html:`<div style="width:${2*r}px;height:${2*r}px;border-radius:50%;background:${c};border:3px solid #fff;box-shadow:0 0 5px rgba(0,0,0,.7);box-sizing:border-box"></div>`});
+    pts.forEach(f=>L.marker([f.lat,f.lon],{icon:dot(CATS[f.cat]||'#c48a2a',14)}).addTo(LM).on('click',()=>openEdit(f.id)));
+    if(fix)L.marker([fix.lat,fix.lon],{icon:dot('#2a7be4',10),interactive:false,zIndexOffset:-500}).addTo(LM);
+  }catch(e){mErr=' · erreur marqueurs : '+e.message}
   LM.on('moveend',()=>{const c=LM.getCenter();mapView={c:[c.lat,c.lng],z:LM.getZoom()}});
   if($('#op'))$('#op').oninput=e=>{opa=+e.target.value;if(fer)fer.setOpacity(opa/100)};
   $('#fer').onclick=()=>{ferOn=!ferOn;try{localStorage.setItem('ferOn',ferOn?'1':'0')}catch(e){}render()};
-  $('#mapinfo').textContent=pts.length+' point(s) sur la carte, '+finds.length+' au total'+(finds.length-finds.filter(f=>f.lat!=null).length?' ('+(finds.length-finds.filter(f=>f.lat!=null).length)+' sans GPS)':'');
+  $('#mapinfo').textContent=pts.length+' point(s) sur la carte, '+finds.length+' au total'+(finds.length-finds.filter(f=>f.lat!=null).length?' ('+(finds.length-finds.filter(f=>f.lat!=null).length)+' sans GPS)':'')+(fix?' · position ±'+Math.round(fix.acc)+' m':' · pas de position')+mErr;
   $('#me').onclick=()=>{if(fix)LM.setView([fix.lat,fix.lon],Math.max(LM.getZoom(),16));else toast('Pas encore de position GPS',2000)};
 }
 /* ---------- export / sauvegarde ---------- */
@@ -365,7 +370,7 @@ function render(){
   try{DB=await openDB();await load()}catch(e){toast('Stockage indisponible',0)}
   render();showGps();startGps();if(gh){dirty=true;doSync()}
   try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
-  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  if('serviceWorker'in navigator){const had=!!navigator.serviceWorker.controller;navigator.serviceWorker.addEventListener('controllerchange',()=>{if(had)location.reload()});navigator.serviceWorker.register('sw.js').then(r=>r.update()).catch(()=>{})}
   document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')showGps()});
 })();
 </script>
