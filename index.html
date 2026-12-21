@@ -66,6 +66,7 @@ a{color:var(--acc)}
 
 <script>
 const CATS={'Pièce':'#c48a2a','Artefact':'#3a7a8a','Merdouille':'#8a8a8a'};
+const EMOJI={'Pièce':'🪙','Artefact':'🏺','Merdouille':'🗑️'};
 const PERIODS=['Principauté','Récent','Médiéval','Romain','Pré-JC','Inconnu'];
 const MATS=['Cuivre','Bronze','Laiton','Argent','Or','Fer','Plomb','Alu','Autre'];
 const $=s=>document.querySelector(s);
@@ -137,7 +138,7 @@ $('#cam').onchange=async e=>{
 $('#junk').onclick=async()=>{const ts=Date.now();toast('Mesure GPS…');let fx=await settle(ts-8000,8,4000)||await oneShot();await newFind(fx,ts,null,true)};
 
 /* ---------- édition ---------- */
-function chipRow(field,vals,cur){return `<div class="chips" data-f="${field}">${vals.map(v=>`<button type="button" class="chip ${cur===v?'on':''}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>`}
+function chipRow(field,vals,cur){return `<div class="chips" data-f="${field}">${vals.map(v=>`<button type="button" class="chip ${cur===v?'on':''}" data-v="${esc(v)}">${field==='cat'&&EMOJI[v]?EMOJI[v]+' ':''}${esc(v)}</button>`).join('')}</div>`}
 function openEdit(id){
   const f=finds.find(x=>x.id===id);if(!f)return;
   const opt=(a,v)=>a.map(x=>`<option ${v===x?'selected':''}>${x}</option>`).join('');
@@ -194,7 +195,7 @@ function viewList(){
   let h=filterBar();
   if(!L.length)h+=`<div class="empty">${finds.length?'Aucun résultat.':'Aucune trouvaille.<br>Appuie sur TROUVAILLE.'}</div>`;
   h+=L.map(f=>`<div class="item" data-id="${esc(f.id)}">${f.photo?`<img src="${purl(f)}" alt="">`:''}
-  <div style="min-width:0"><div class="t"><span class="tag" style="background:${CATS[f.cat]||'#c48a2a'}">${esc(f.cat||'À classer')}</span>${esc(f.title||f.period||'')}</div>
+  <div style="min-width:0"><div class="t"><span class="tag" style="background:${CATS[f.cat]||'#c48a2a'}">${f.cat&&EMOJI[f.cat]?EMOJI[f.cat]+' ':''}${esc(f.cat||'À classer')}</span>${esc(f.title||f.period||'')}</div>
   <div class="m">${[fmtD(f.ts),f.title?f.period:'',f.site,f.material,f.depth!==''&&f.depth!=null?f.depth+' cm':''].filter(Boolean).map(esc).join(' · ')}</div>
   <div class="m">${f.lat!=null?'📍 '+fmtC(f):'⚠️ sans GPS'}</div></div></div>`).join('');
   return h;
@@ -224,7 +225,8 @@ function bindMap(){
   let mErr='';
   try{
     const dot=(c,r)=>L.divIcon({className:'',iconSize:[2*r,2*r],iconAnchor:[r,r],html:`<div style="width:${2*r}px;height:${2*r}px;border-radius:50%;background:${c};border:3px solid #fff;box-shadow:0 0 5px rgba(0,0,0,.7);box-sizing:border-box"></div>`});
-    pts.forEach(f=>L.marker([f.lat,f.lon],{icon:dot(CATS[f.cat]||'#c48a2a',14)}).addTo(LM).on('click',()=>openEdit(f.id)));
+    const emo=f=>{const e=EMOJI[f.cat]||'❓',sz=f.cat==='Merdouille'?15:21;return L.divIcon({className:'',iconSize:[34,34],iconAnchor:[17,17],html:`<div style="width:34px;height:34px;border-radius:50%;background:rgba(255,255,255,.9);border:2px solid ${CATS[f.cat]||'#c48a2a'};box-shadow:0 1px 5px rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;font-size:${sz}px;line-height:1">${e}</div>`})};
+    pts.forEach(f=>L.marker([f.lat,f.lon],{icon:emo(f)}).addTo(LM).on('click',()=>openEdit(f.id)));
     if(fix)L.marker([fix.lat,fix.lon],{icon:dot('#2a7be4',10),interactive:false,zIndexOffset:-500}).addTo(LM);
   }catch(e){mErr=' · erreur marqueurs : '+e.message}
   LM.on('moveend',()=>{const c=LM.getCenter();mapView={c:[c.lat,c.lng],z:LM.getZoom()}});
