@@ -310,15 +310,21 @@ function zipStore(files){
 }
 const KC={'Pièce':'ff2a8ac4','Artefact':'ff8a7a3a','Merdouille':'ff8a8a8a','':'ff2a8ac4'};
 async function kmlDoc(imgFor){
-  const x=s=>String(s??'').replace(/]]>/g,']] >'),groups={};
+  const x=s=>String(s??'').replace(/]]>/g,']] >'),pm={},hm=t=>new Date(t).toLocaleTimeString('fr-BE',{hour:'2-digit',minute:'2-digit'}),dm=t=>new Date(t).toLocaleDateString('fr-BE');
   for(const f of finds.filter(f=>f.lat!=null)){
     const img=imgFor?await imgFor(f):'';
     const d=[f.period&&'Période : '+f.period,f.material&&'Matériau : '+f.material,f.depth!==''&&f.depth!=null&&'Profondeur : '+f.depth+' cm',f.site&&'Site : '+f.site,f.notes].filter(Boolean).join('<br/>');
     const nm=f.title||[f.cat,f.period].filter(Boolean).join(' · ')||'Trouvaille';
-    (groups[f.cat||'À classer']??=[]).push(`<Placemark><name>${esc(nm)}</name><description><![CDATA[${img}${x(fmtD(f.ts))}<br/>${x(d)}]]></description><TimeStamp><when>${isoD(f.ts)}</when></TimeStamp><styleUrl>#s${f.cat||''}</styleUrl><Point><coordinates>${f.lon},${f.lat},0</coordinates></Point></Placemark>`);
+    pm[f.id]=(`<Placemark><name>${esc(hm(f.ts)+' · '+nm)}</name><description><![CDATA[${img}${x(fmtD(f.ts))}<br/>${x(d)}]]></description><TimeStamp><when>${isoD(f.ts)}</when></TimeStamp><styleUrl>#s${f.cat||''}</styleUrl><Point><coordinates>${f.lon},${f.lat},0</coordinates></Point></Placemark>`);
   }
   const styles=Object.keys(KC).map(k=>`<Style id="s${k}"><IconStyle><color>${KC[k]}</color><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/pushpin/wht-pushpin.png</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`).join('');
-  const body=Object.entries(groups).map(([g,a])=>`<Folder><name>${esc(g)} (${a.length})</name>${a.join('')}</Folder>`).join('');
+  const L=finds.filter(f=>pm[f.id]).sort((a,b)=>a.ts-b.ts),ses=[];
+  for(const f of L){const c=ses[ses.length-1];if(c&&f.ts-c.end<=3*3600e3){c.items.push(f);c.end=f.ts}else ses.push({start:f.ts,end:f.ts,items:[f]})}
+  const body=ses.reverse().map(c=>{
+    const cnt={};c.items.forEach(f=>{if(f.site)cnt[f.site]=(cnt[f.site]||0)+1});
+    const site=Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0];
+    const nm=dm(c.start)+' '+hm(c.start)+(c.end-c.start>=60000?'–'+hm(c.end):'')+(site?' · '+site[0]:'')+' ('+c.items.length+')';
+    return `<Folder><name>${esc(nm)}</name>${c.items.map(f=>pm[f.id]).join('')}</Folder>`}).join('');
   return `<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Carnet de trouvailles</name>${styles}${body}</Document></kml>`;
 }
 async function kmz(){
