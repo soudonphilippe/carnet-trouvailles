@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Trouvailles">
+<meta name="theme-color" content="#171510">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>Carnet de trouvailles</title>
+<style>
+:root{--bg:#f4f1ea;--card:#fff;--ink:#23201a;--mut:#7a7366;--line:#ddd6c7;--acc:#8a5a14;--ok:#3d7a3a;--bad:#a8322d}
+@media(prefers-color-scheme:dark){:root{--bg:#171510;--card:#221f18;--ink:#ece6d6;--mut:#a39b88;--line:#3a352a;--acc:#c48a2a;--ok:#7bbf77;--bad:#e2726c}}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 -apple-system,system-ui,sans-serif;padding:env(safe-area-inset-top) 0 0}
+header{padding:12px 16px 6px;display:flex;justify-content:space-between;align-items:center;gap:8px}
+h1{font-size:19px;margin:0}
+#gps{font-size:12px;border-radius:12px;padding:3px 9px;background:var(--card);border:1px solid var(--line);color:var(--mut);white-space:nowrap}
+#gps.ok{color:var(--ok)}#gps.bad{color:var(--bad)}
+nav{display:flex;gap:6px;padding:4px 16px 10px;position:sticky;top:0;background:var(--bg);z-index:5}
+nav button,.btn{border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:10px;padding:0 14px;min-height:44px;font:inherit;cursor:pointer}
+nav button{flex:1}
+nav button.on,.btn.pri{background:var(--acc);color:#fff;border-color:var(--acc)}
+.btn.bad{color:var(--bad)}
+main{padding:0 16px 150px;max-width:760px;margin:0 auto}
+input,select,textarea{font:inherit;font-size:16px;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:10px;padding:9px;min-height:44px;width:100%;min-width:0}
+.bar{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}.bar input{flex:1 1 140px}.bar select{flex:1 1 120px;width:auto}
+.item{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px;margin-bottom:8px;display:flex;gap:10px;cursor:pointer}
+.item img{width:68px;height:68px;object-fit:cover;border-radius:8px;flex:none}
+.t{font-weight:600}.m{color:var(--mut);font-size:13px}
+.tag{display:inline-block;border-radius:6px;padding:0 7px;font-size:12px;color:#fff;margin-right:6px}
+.empty{color:var(--mut);text-align:center;padding:36px 0}
+#fab{position:fixed;left:16px;right:16px;bottom:calc(14px + env(safe-area-inset-bottom));z-index:9;min-height:68px;border:0;border-radius:18px;background:var(--acc);color:#fff;font:800 22px -apple-system,system-ui,sans-serif;box-shadow:0 4px 18px rgba(0,0,0,.4);max-width:728px;margin:0 auto}
+#nop{position:fixed;left:0;right:0;bottom:calc(88px + env(safe-area-inset-bottom));text-align:center;z-index:9}
+#nop button{background:none;border:0;color:var(--mut);font:inherit;font-size:13px;text-decoration:underline;padding:6px 12px}
+#toast{position:fixed;left:16px;right:16px;bottom:calc(112px + env(safe-area-inset-bottom));z-index:20;background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px;text-align:center;display:none;max-width:728px;margin:0 auto;box-shadow:0 4px 18px rgba(0,0,0,.3)}
+#sheet{position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:30;display:none;overflow:auto;-webkit-overflow-scrolling:touch}
+#sheet .in{background:var(--bg);margin:calc(env(safe-area-inset-top) + 10px) auto 20px;max-width:560px;border-radius:16px;padding:14px;width:calc(100% - 20px)}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:10px}.g .w{grid-column:1/-1}
+label{display:flex;flex-direction:column;font-size:13px;color:var(--mut);gap:3px}
+svg{width:100%;height:auto;background:var(--card);border:1px solid var(--line);border-radius:12px}
+.note{color:var(--mut);font-size:13px;margin:8px 0}
+a{color:var(--acc)}
+@media(prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+<header><h1>Carnet de trouvailles</h1><span id="gps">GPS…</span></header>
+<nav id="nav"></nav>
+<main id="main"></main>
+<div id="toast"></div>
+<div id="nop"><button id="nophoto" type="button">Point GPS sans photo</button></div>
+<button id="fab" type="button">📍 TROUVAILLE</button>
+<input id="cam" type="file" accept="image/*" capture="environment" hidden>
+<input id="imp" type="file" accept="application/json,.json" hidden>
+<div id="sheet"></div>
+
+<script>
+const CATS={Monnaie:'#b9822a',Boucle:'#6a8a3a',Bouton:'#3a7a8a',Plomb:'#777',Bijou:'#b0488a',Outil:'#8a4a2a',Militaire:'#4a5a2a',Relique:'#7a4ab0',Autre:'#999'};
+const MATS=['Cuivre','Bronze','Laiton','Argent','Or','Fer','Plomb','Alu','Autre'];
+const $=s=>document.querySelector(s);
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let DB,finds=[],tab='list',filt={q:'',cat:'',site:''},urls={},sel=null,pending=null,fix=null,gpsErr='';
+
+/* ---------- stockage IndexedDB ---------- */
+const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('carnet',1);r.onupgradeneeded=()=>r.result.createObjectStore('finds',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
+const tx=(m,fn)=>new Promise((res,rej)=>{const t=DB.transaction('finds',m),r=fn(t.objectStore('finds'));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
+const dbAll=()=>tx('readonly',s=>s.getAll()),dbPut=f=>tx('readwrite',s=>s.put(f)),dbDel=id=>tx('readwrite',s=>s.delete(id));
+async function load(){finds=(await dbAll()).sort((a,b)=>b.ts-a.ts)}
+function purl(f){if(!f.photo)return'';return urls[f.id]||(urls[f.id]=URL.createObjectURL(f.photo))}
+
+/* ---------- GPS ---------- */
+function showGps(){
+  const g=$('#gps');
+  if(fix){const a=Math.round(fix.acc);g.textContent='GPS ±'+a+' m';g.className=a<=25?'ok':a<=80?'':'bad'}
+  else{g.textContent=gpsErr||'GPS : recherche…';g.className=gpsErr?'bad':''}
+}
+function startGps(){
+  if(!navigator.geolocation){gpsErr='GPS indisponible';showGps();return}
+  navigator.geolocation.watchPosition(p=>{fix={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,t:Date.now()};gpsErr='';showGps()},
+    e=>{gpsErr=e.code===1?'GPS refusé':'GPS indisponible';showGps()},{enableHighAccuracy:true,maximumAge:2000,timeout:30000});
+}
+const fresh=()=>fix&&Date.now()-fix.t<120000?{...fix}:null;
+function oneShot(){
+  return new Promise(res=>{if(!navigator.geolocation)return res(null);
+    navigator.geolocation.getCurrentPosition(p=>res({lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy}),()=>res(null),{enableHighAccuracy:true,timeout:8000,maximumAge:0})});
+}
+
+/* ---------- utilitaires ---------- */
+function toast(t,ms){const e=$('#toast');e.textContent=t;e.style.display='block';clearTimeout(toast.h);if(ms)toast.h=setTimeout(()=>e.style.display='none',ms)}
+const fmtD=ts=>new Date(ts).toLocaleString('fr-BE',{dateStyle:'short',timeStyle:'short'});
+const isoD=ts=>new Date(ts).toISOString();
+const fmtC=f=>f.lat==null?'':f.lat.toFixed(5)+', '+f.lon.toFixed(5);
+const plansUrl=f=>'https://maps.apple.com/?ll='+f.lat+','+f.lon+'&q='+encodeURIComponent(f.title||'Trouvaille');
+const sites=()=>[...new Set(finds.map(f=>f.site).filter(Boolean))].sort();
+function shrink(file){
+  return new Promise((res,rej)=>{const img=new Image(),u=URL.createObjectURL(file);
+    img.onload=()=>{const k=Math.min(1,1200/Math.max(img.width,img.height)),c=document.createElement('canvas');
+      c.width=Math.round(img.width*k);c.height=Math.round(img.height*k);c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      URL.revokeObjectURL(u);c.toBlob(b=>b?res(b):rej(),'image/jpeg',.8)};
+    img.onerror=rej;img.src=u});
+}
+
+/* ---------- création ---------- */
+async function newFind(fx,ts,photo){
+  const f={id:ts.toString(36)+Math.random().toString(36).slice(2,5),ts,title:'Trouvaille',cat:'Autre',material:'',period:'',depth:'',vdi:'',
+    site:(finds[0]&&finds[0].site)||'',lat:fx?fx.lat:null,lon:fx?fx.lon:null,acc:fx?fx.acc:null,notes:'',photo:photo||null};
+  await dbPut(f);await load();render();
+  toast(fx?'✅ Enregistrée avec position (±'+Math.round(fx.acc)+' m)':'⚠️ Enregistrée SANS position GPS',5000);
+  openEdit(f.id);
+}
+$('#fab').onclick=()=>{
+  const p={ts:Date.now(),fix:fresh()};
+  if(!p.fix)p.wait=oneShot();
+  pending=p;$('#cam').click();
+};
+$('#cam').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';
+  if(!file||!pending)return;
+  const p=pending;pending=null;toast('Enregistrement…');
+  let fx=p.fix;if(!fx&&p.wait)fx=await p.wait;if(!fx)fx=fresh();
+  let photo=null;try{photo=await shrink(file)}catch(x){photo=file}
+  await newFind(fx,p.ts,photo);
+};
+$('#nophoto').onclick=async()=>{const ts=Date.now();let fx=fresh()||await oneShot();await newFind(fx,ts,null)};
+
+/* ---------- édition ---------- */
+function openEdit(id){
+  const f=finds.find(x=>x.id===id);if(!f)return;
+  const opt=(a,v)=>a.map(x=>`<option ${v===x?'selected':''}>${x}</option>`).join('');
+  $('#sheet').innerHTML=`<div class="in">
+  ${f.photo?`<img src="${purl(f)}" alt="" style="width:100%;max-height:300px;object-fit:cover;border-radius:12px;margin-bottom:10px">`:''}
+  <div class="m" style="margin-bottom:8px">${fmtD(f.ts)}${f.acc!=null?' · précision ±'+Math.round(f.acc)+' m':''}</div>
+  <div class="g">
+  <label class="w">Description<input id="e-title" value="${esc(f.title)}"></label>
+  <label>Catégorie<select id="e-cat">${opt(Object.keys(CATS),f.cat)}</select></label>
+  <label>Matériau<select id="e-mat"><option></option>${opt(MATS,f.material)}</select></label>
+  <label>Période<input id="e-per" value="${esc(f.period)}"></label>
+  <label>Profondeur (cm)<input id="e-dep" type="number" inputmode="numeric" value="${esc(f.depth)}"></label>
+  <label>ID détecteur (VDI)<input id="e-vdi" type="number" inputmode="numeric" value="${esc(f.vdi)}"></label>
+  <label>Site / parcelle<input id="e-site" list="sl" value="${esc(f.site)}"><datalist id="sl">${sites().map(s=>`<option value="${esc(s)}">`).join('')}</datalist></label>
+  <label>Latitude<input id="e-lat" inputmode="decimal" value="${f.lat??''}"></label>
+  <label>Longitude<input id="e-lon" inputmode="decimal" value="${f.lon??''}"></label>
+  <label class="w">Notes<textarea id="e-notes" rows="3">${esc(f.notes)}</textarea></label>
+  </div>
+  ${f.lat!=null?`<div class="note">📍 <a href="${plansUrl(f)}">Ouvrir dans Plans</a></div>`:'<div class="note">⚠️ Pas de position GPS.</div>'}
+  <div class="bar" style="margin-top:8px"><button class="btn pri" id="e-ok" style="flex:2">Enregistrer</button><button class="btn" id="e-close" style="flex:1">Fermer</button><button class="btn bad" id="e-del" style="flex:1">Suppr.</button></div></div>`;
+  $('#sheet').style.display='block';
+  $('#e-close').onclick=closeEdit;
+  let armed=false;
+  $('#e-del').onclick=async()=>{if(!armed){armed=true;$('#e-del').textContent='Confirmer';return}
+    await dbDel(f.id);if(urls[f.id]){URL.revokeObjectURL(urls[f.id]);delete urls[f.id]}await load();closeEdit()};
+  $('#e-ok').onclick=async()=>{
+    const num=v=>v===''?'':Number(v),co=v=>{const n=parseFloat(String(v).replace(',','.'));return isFinite(n)?n:null};
+    const la=co($('#e-lat').value),lo=co($('#e-lon').value);
+    Object.assign(f,{title:$('#e-title').value.trim()||'Trouvaille',cat:$('#e-cat').value,material:$('#e-mat').value,period:$('#e-per').value.trim(),
+      depth:num($('#e-dep').value),vdi:num($('#e-vdi').value),site:$('#e-site').value.trim(),notes:$('#e-notes').value.trim(),
+      lat:la!=null&&lo!=null?la:null,lon:la!=null&&lo!=null?lo:null});
+    await dbPut(f);await load();closeEdit();toast('Enregistré',1500);
+  };
+}
+function closeEdit(){$('#sheet').style.display='none';$('#sheet').innerHTML='';render()}
+
+/* ---------- vues ---------- */
+function filtered(){
+  const q=filt.q.toLowerCase();
+  return finds.filter(f=>(!filt.cat||f.cat===filt.cat)&&(!filt.site||f.site===filt.site)&&(!q||[f.title,f.notes,f.period,f.material,f.site].join(' ').toLowerCase().includes(q)));
+}
+function filterBar(){
+  return `<div class="bar"><input id="fq" placeholder="Rechercher…" value="${esc(filt.q)}">
+  <select id="fc"><option value="">Catégories</option>${Object.keys(CATS).map(c=>`<option ${filt.cat===c?'selected':''}>${c}</option>`).join('')}</select>
+  <select id="fs"><option value="">Sites</option>${sites().map(s=>`<option ${filt.site===s?'selected':''}>${esc(s)}</option>`).join('')}</select></div>`;
+}
+function bindFilter(){
+  const q=$('#fq');q.oninput=()=>{filt.q=q.value;const p=q.selectionStart;render();const n=$('#fq');n.focus();n.setSelectionRange(p,p)};
+  $('#fc').onchange=e=>{filt.cat=e.target.value;render()};$('#fs').onchange=e=>{filt.site=e.target.value;render()};
+}
+function viewList(){
+  const L=filtered();
+  let h=filterBar();
+  if(!L.length)h+=`<div class="empty">${finds.length?'Aucun résultat.':'Aucune trouvaille.<br>Appuie sur TROUVAILLE.'}</div>`;
+  h+=L.map(f=>`<div class="item" data-id="${esc(f.id)}">${f.photo?`<img src="${purl(f)}" alt="">`:''}
+  <div style="min-width:0"><div class="t"><span class="tag" style="background:${CATS[f.cat]||'#999'}">${esc(f.cat)}</span>${esc(f.title)}</div>
+  <div class="m">${[fmtD(f.ts),f.site,f.period,f.material,f.depth!==''&&f.depth!=null?f.depth+' cm':''].filter(Boolean).map(esc).join(' · ')}</div>
+  <div class="m">${f.lat!=null?'📍 '+fmtC(f):'⚠️ sans GPS'}</div></div></div>`).join('');
+  return h;
+}
+function bindList(){bindFilter();document.querySelectorAll('.item').forEach(i=>i.onclick=()=>openEdit(i.dataset.id))}
+function viewMap(){
+  const L=filtered().filter(f=>f.lat!=null);
+  let h=filterBar();
+  if(!L.length)return h+'<div class="empty">Aucun point géolocalisé.</div>';
+  const lat0=L.reduce((s,f)=>s+f.lat,0)/L.length,k=Math.cos(lat0*Math.PI/180);
+  const P=L.map(f=>({f,x:f.lon*k,y:-f.lat}));
+  const x0=Math.min(...P.map(p=>p.x)),x1=Math.max(...P.map(p=>p.x)),y0=Math.min(...P.map(p=>p.y)),y1=Math.max(...P.map(p=>p.y));
+  const W=600,H=420,pad=40,span=Math.max(x1-x0,y1-y0,0.0002),sc=(Math.min(W,H)-2*pad)/span,cx=(x0+x1)/2,cy=(y0+y1)/2;
+  const X=p=>W/2+(p.x-cx)*sc,Y=p=>H/2+(p.y-cy)*sc;
+  const totalM=span*111320,nice=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000].filter(v=>v<totalM*.5).pop()||1,barPx=nice/111320*sc;
+  h+=`<svg viewBox="0 0 ${W} ${H}">${P.map(p=>`<circle data-s="${esc(p.f.id)}" cx="${X(p).toFixed(1)}" cy="${Y(p).toFixed(1)}" r="${sel===p.f.id?10:7}" fill="${CATS[p.f.cat]||'#999'}" stroke="${sel===p.f.id?'#000':'#fff'}" stroke-width="2"/>`).join('')}
+  <line x1="20" y1="${H-20}" x2="${20+barPx}" y2="${H-20}" stroke="currentColor" stroke-width="3"/><text x="20" y="${H-28}" font-size="13" fill="currentColor">${nice>=1000?nice/1000+' km':nice+' m'}</text><text x="${W-26}" y="24" font-size="15" fill="currentColor">N↑</text></svg>`;
+  const s=L.find(f=>f.id===sel);
+  h+=s?`<div class="item" data-id="${esc(s.id)}" style="margin-top:10px">${s.photo?`<img src="${purl(s)}" alt="">`:''}<div><div class="t">${esc(s.title)}</div><div class="m">${fmtD(s.ts)} · ${fmtC(s)}</div><div class="m"><a href="${plansUrl(s)}">Ouvrir dans Plans</a></div></div></div>`:'<div class="note">Touche un point. Plan relatif, sans fond de carte (hors ligne).</div>';
+  return h;
+}
+function bindMap(){bindFilter();document.querySelectorAll('[data-s]').forEach(c=>c.onclick=()=>{sel=c.dataset.s;render()});document.querySelectorAll('.item').forEach(i=>i.onclick=()=>openEdit(i.dataset.id))}
+
+/* ---------- export / sauvegarde ---------- */
+const csvC=v=>{v=String(v??'');return /[",;\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
+function csv(){
+  const cols=[['ts','Date',f=>isoD(f.ts)],['title','Description'],['cat','Catégorie'],['material','Matériau'],['period','Période'],['depth','Profondeur_cm'],['vdi','VDI'],['site','Site'],['lat','Latitude'],['lon','Longitude'],['acc','Précision_m',f=>f.acc==null?'':Math.round(f.acc)],['notes','Notes']];
+  return '\ufeff'+[cols.map(c=>c[1]).join(';'),...finds.map(f=>cols.map(c=>csvC(c[2]?c[2](f):f[c[0]])).join(';'))].join('\n');
+}
+function gpx(){
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Carnet de trouvailles" xmlns="http://www.topografix.com/GPX/1/1">\n`+
+  finds.filter(f=>f.lat!=null).map(f=>`<wpt lat="${f.lat}" lon="${f.lon}"><name>${esc(f.title)}</name><desc>${esc([f.cat,f.period,f.material,f.notes].filter(Boolean).join(' - '))}</desc><time>${isoD(f.ts)}</time></wpt>`).join('\n')+'\n</gpx>';
+}
+async function out(name,type,data){
+  const f=new File([data],name,{type});
+  try{if(navigator.canShare&&navigator.canShare({files:[f]})){await navigator.share({files:[f]});return}}catch(e){if(e.name==='AbortError')return}
+  const a=document.createElement('a');a.href=URL.createObjectURL(f);a.download=name;document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
+}
+const b2d=b=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result);x.readAsDataURL(b)});
+async function backup(){
+  toast('Préparation…');
+  const arr=[];for(const f of finds)arr.push({...f,photo:f.photo?await b2d(f.photo):null});
+  $('#toast').style.display='none';
+  await out('carnet-sauvegarde-'+new Date().toISOString().slice(0,10)+'.json','application/json',JSON.stringify(arr));
+}
+$('#imp').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file)return;
+  try{const arr=JSON.parse(await file.text());let n=0;
+    for(const f of arr){if(!f.id||!f.ts)continue;if(f.photo)f.photo=await (await fetch(f.photo)).blob();await dbPut(f);n++}
+    await load();render();toast(n+' trouvailles importées',4000)}
+  catch(x){toast('Fichier illisible',4000)}
+};
+function viewExp(){
+  return `<p class="note" style="margin-top:0">${finds.length} trouvaille(s), stockées uniquement sur cet iPhone. Fais une sauvegarde de temps en temps.</p>
+  <div class="bar"><button class="btn pri" id="x-bk" style="flex:1">Sauvegarde complète (photos)</button></div>
+  <div class="bar"><button class="btn" id="x-imp" style="flex:1">Restaurer une sauvegarde</button></div>
+  <div class="bar"><button class="btn" id="x-csv" style="flex:1">Export CSV</button><button class="btn" id="x-gpx" style="flex:1">Export GPX</button></div>
+  <div class="note">Le menu de partage iOS s'ouvre : choisis « Enregistrer dans Fichiers » ou AirDrop vers ton Mac. Le GPX s'importe dans Plans, Google Earth, OsmAnd, etc.</div>`;
+}
+function bindExp(){
+  $('#x-bk').onclick=backup;$('#x-imp').onclick=()=>$('#imp').click();
+  $('#x-csv').onclick=()=>out('trouvailles.csv','text/csv',csv());$('#x-gpx').onclick=()=>out('trouvailles.gpx','application/gpx+xml',gpx());
+}
+
+/* ---------- rendu ---------- */
+function render(){
+  $('#nav').innerHTML=[['list','Liste ('+finds.length+')'],['map','Carte'],['exp','Export']].map(([k,l])=>`<button data-t="${k}" class="${tab===k?'on':''}">${l}</button>`).join('');
+  $('#nav').querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.t;render()});
+  const m=$('#main');
+  if(tab==='list'){m.innerHTML=viewList();bindList()}
+  else if(tab==='map'){m.innerHTML=viewMap();bindMap()}
+  else{m.innerHTML=viewExp();bindExp()}
+}
+(async function(){
+  try{DB=await openDB();await load()}catch(e){toast('Stockage indisponible',0)}
+  render();showGps();startGps();
+  try{navigator.storage&&navigator.storage.persist&&navigator.storage.persist()}catch(e){}
+  if('serviceWorker'in navigator)navigator.serviceWorker.register('sw.js').catch(()=>{});
+  document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')showGps()});
+})();
+</script>
+</body>
+</html>
