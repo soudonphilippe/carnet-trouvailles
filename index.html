@@ -10,6 +10,8 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="icon-180.png">
 <title>Carnet de trouvailles</title>
+<link rel="stylesheet" href="leaflet.css">
+<script src="leaflet.js"></script>
 <style>
 :root{--bg:#f4f1ea;--card:#fff;--ink:#23201a;--mut:#7a7366;--line:#ddd6c7;--acc:#8a5a14;--ok:#3d7a3a;--bad:#a8322d}
 @media(prefers-color-scheme:dark){:root{--bg:#171510;--card:#221f18;--ink:#ece6d6;--mut:#a39b88;--line:#3a352a;--acc:#c48a2a;--ok:#7bbf77;--bad:#e2726c}}
@@ -67,7 +69,7 @@ const PERIODS=['Principauté','Récent','Médiéval','Romain','Pré-JC','Inconnu
 const MATS=['Cuivre','Bronze','Laiton','Argent','Or','Fer','Plomb','Alu','Autre'];
 const $=s=>document.querySelector(s);
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let DB,finds=[],tab='list',filt={q:'',cat:'',per:'',site:''},urls={},sel=null,pending=null,fix=null,gpsErr='';
+let samples=[],DB,finds=[],tab='list',filt={q:'',cat:'',per:'',site:''},urls={},sel=null,pending=null,fix=null,gpsErr='';
 
 /* ---------- stockage IndexedDB ---------- */
 const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('carnet',1);r.onupgradeneeded=()=>r.result.createObjectStore('finds',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
@@ -84,9 +86,11 @@ function showGps(){
 }
 function startGps(){
   if(!navigator.geolocation){gpsErr='GPS indisponible';showGps();return}
-  navigator.geolocation.watchPosition(p=>{fix={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,t:Date.now()};gpsErr='';showGps()},
+  navigator.geolocation.watchPosition(p=>{fix={lat:p.coords.latitude,lon:p.coords.longitude,acc:p.coords.accuracy,t:Date.now()};samples.push(fix);if(samples.length>150)samples.shift();gpsErr='';showGps()},
     e=>{gpsErr=e.code===1?'GPS refusé':'GPS indisponible';showGps()},{enableHighAccuracy:true,maximumAge:2000,timeout:30000});
 }
+const bestSince=t=>{const a=samples.filter(s=>s.t>=t);return a.length?{...a.reduce((m,s)=>s.acc<m.acc?s:m)}:null};
+async function settle(since,target,maxMs){const t0=Date.now();while(Date.now()-t0<maxMs){const b=bestSince(since);if(b&&b.acc<=target)break;await new Promise(r=>setTimeout(r,300))}return bestSince(since)||fresh()}
 const fresh=()=>fix&&Date.now()-fix.t<120000?{...fix}:null;
 function oneShot(){
   return new Promise(res=>{if(!navigator.geolocation)return res(null);
@@ -113,25 +117,23 @@ async function newFind(fx,ts,photo,junk){
   const f={id:ts.toString(36)+Math.random().toString(36).slice(2,5),ts,title:'',cat:junk?'Merdouille':'',material:'',period:'',depth:'',vdi:'',
     site:(finds[0]&&finds[0].site)||'',lat:fx?fx.lat:null,lon:fx?fx.lon:null,acc:fx?fx.acc:null,notes:'',photo:photo||null};
   await dbPut(f);await load();render();
-  const msg=(junk?'✅ Merdouille ':'✅ Trouvaille ')+(fx?'enregistrée (±'+Math.round(fx.acc)+' m)':'enregistrée');
+  const msg=(junk?'✅ Merdouille ':'✅ Trouvaille ')+(fx?'enregistrée (±'+Math.round(fx.acc)+' m)'+(fx.acc>25?' ⚠️ précision faible':''):'enregistrée');
   if(!fx)toast('⚠️ Enregistrée SANS position GPS',5000,junk?f.id:null);
   else toast(msg,junk?4000:2500,junk?f.id:null);
   if(!junk)openEdit(f.id);
 }
 $('#fab').onclick=()=>{
-  const p={ts:Date.now(),fix:fresh()};
-  if(!p.fix)p.wait=oneShot();
-  pending=p;$('#cam').click();
+  pending={ts:Date.now()};$('#cam').click();
 };
 $('#cam').onchange=async e=>{
   const file=e.target.files[0];e.target.value='';
   if(!file||!pending)return;
   const p=pending;pending=null;toast('Enregistrement…');
-  let fx=p.fix;if(!fx&&p.wait)fx=await p.wait;if(!fx)fx=fresh();
+  let fx=await settle(p.ts-8000,8,2500)||await oneShot();
   let photo=null;try{photo=await shrink(file)}catch(x){photo=file}
   await newFind(fx,p.ts,photo,false);
 };
-$('#junk').onclick=async()=>{const ts=Date.now();let fx=fresh()||await oneShot();await newFind(fx,ts,null,true)};
+$('#junk').onclick=async()=>{const ts=Date.now();toast('Mesure GPS…');let fx=await settle(ts-8000,8,4000)||await oneShot();await newFind(fx,ts,null,true)};
 
 /* ---------- édition ---------- */
 function chipRow(field,vals,cur){return `<div class="chips" data-f="${field}">${vals.map(v=>`<button type="button" class="chip ${cur===v?'on':''}" data-v="${esc(v)}">${esc(v)}</button>`).join('')}</div>`}
@@ -197,24 +199,32 @@ function viewList(){
   return h;
 }
 function bindList(){bindFilter();document.querySelectorAll('.item').forEach(i=>i.onclick=()=>openEdit(i.dataset.id))}
+const FER='https://geoservices.wallonie.be/arcgis/rest/services/CARTES_ANCIENNES/FERRARIS/MapServer/export';
+let LM=null,mapView=null,opa=70;
 function viewMap(){
-  const L=filtered().filter(f=>f.lat!=null);
-  let h=filterBar();
-  if(!L.length)return h+'<div class="empty">Aucun point géolocalisé.</div>';
-  const lat0=L.reduce((s,f)=>s+f.lat,0)/L.length,k=Math.cos(lat0*Math.PI/180);
-  const P=L.map(f=>({f,x:f.lon*k,y:-f.lat}));
-  const x0=Math.min(...P.map(p=>p.x)),x1=Math.max(...P.map(p=>p.x)),y0=Math.min(...P.map(p=>p.y)),y1=Math.max(...P.map(p=>p.y));
-  const W=600,H=420,pad=40,span=Math.max(x1-x0,y1-y0,0.0002),sc=(Math.min(W,H)-2*pad)/span,cx=(x0+x1)/2,cy=(y0+y1)/2;
-  const X=p=>W/2+(p.x-cx)*sc,Y=p=>H/2+(p.y-cy)*sc;
-  const totalM=span*111320,nice=[1,2,5,10,20,50,100,200,500,1000,2000,5000,10000].filter(v=>v<totalM*.5).pop()||1,barPx=nice/111320*sc;
-  h+=`<svg viewBox="0 0 ${W} ${H}">${P.map(p=>`<circle data-s="${esc(p.f.id)}" cx="${X(p).toFixed(1)}" cy="${Y(p).toFixed(1)}" r="${sel===p.f.id?10:7}" fill="${CATS[p.f.cat]||'#c48a2a'}" stroke="${sel===p.f.id?'#000':'#fff'}" stroke-width="2"/>`).join('')}
-  <line x1="20" y1="${H-20}" x2="${20+barPx}" y2="${H-20}" stroke="currentColor" stroke-width="3"/><text x="20" y="${H-28}" font-size="13" fill="currentColor">${nice>=1000?nice/1000+' km':nice+' m'}</text><text x="${W-26}" y="24" font-size="15" fill="currentColor">N↑</text></svg>`;
-  const s=L.find(f=>f.id===sel);
-  h+=s?`<div class="item" data-id="${esc(s.id)}" style="margin-top:10px">${s.photo?`<img src="${purl(s)}" alt="">`:''}<div><div class="t">${esc(s.title||s.cat||'Trouvaille')} ${esc(s.period)}</div><div class="m">${fmtD(s.ts)} · ${fmtC(s)}</div><div class="m"><a href="${plansUrl(s)}">Ouvrir dans Plans</a></div></div></div>`:'<div class="note">Touche un point. Plan relatif, sans fond de carte (hors ligne).</div>';
-  return h;
+  return filterBar()+`<div id="map" style="height:60vh;border-radius:12px;border:1px solid var(--line)"></div>
+  <div class="bar" style="margin-top:8px;align-items:center"><label style="flex:1">Carte Ferraris : opacité<input id="op" type="range" min="0" max="100" value="${opa}"></label><button class="btn" id="me">📍 Moi</button></div>
+  <div class="note">La carte demande du réseau. Fond OpenStreetMap + Ferraris (Wallonie, © SPW).</div>`;
 }
-function bindMap(){bindFilter();document.querySelectorAll('[data-s]').forEach(c=>c.onclick=()=>{sel=c.dataset.s;render()});document.querySelectorAll('.item').forEach(i=>i.onclick=()=>openEdit(i.dataset.id))}
-
+function bindMap(){
+  bindFilter();
+  if(LM){LM.remove();LM=null}
+  if(!window.L){$('#map').innerHTML='<div class="empty">Carte indisponible</div>';return}
+  if(!L.TileLayer.ArcExport)L.TileLayer.ArcExport=L.TileLayer.extend({getTileUrl(c){
+    const sz=this.getTileSize(),n=c.multiplyBy(sz.x),se=n.add(sz),m=this._map,P=L.CRS.EPSG3857.project.bind(L.CRS.EPSG3857);
+    const a=P(m.unproject(n,c.z)),b=P(m.unproject(se,c.z));
+    return this._url+'?f=image&format=png32&transparent=true&bboxSR=3857&imageSR=3857&size='+sz.x+','+sz.y+'&bbox='+[a.x,b.y,b.x,a.y].join(',');}});
+  const pts=filtered().filter(f=>f.lat!=null);
+  const v=mapView||(fix?{c:[fix.lat,fix.lon],z:16}:pts.length?{c:[pts[0].lat,pts[0].lon],z:15}:{c:[50.65,5.6],z:11});
+  LM=L.map('map').setView(v.c,v.z);
+  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(LM);
+  const fer=new L.TileLayer.ArcExport(FER,{opacity:opa/100,maxZoom:19,attribution:'Ferraris © SPW'}).addTo(LM);
+  pts.forEach(f=>L.circleMarker([f.lat,f.lon],{radius:10,color:'#fff',weight:2,fillColor:CATS[f.cat]||'#c48a2a',fillOpacity:1}).addTo(LM).on('click',()=>openEdit(f.id)));
+  if(fix)L.circleMarker([fix.lat,fix.lon],{radius:7,color:'#fff',weight:3,fillColor:'#2a7be4',fillOpacity:1}).addTo(LM);
+  LM.on('moveend',()=>{const c=LM.getCenter();mapView={c:[c.lat,c.lng],z:LM.getZoom()}});
+  $('#op').oninput=e=>{opa=+e.target.value;fer.setOpacity(opa/100)};
+  $('#me').onclick=()=>{if(fix)LM.setView([fix.lat,fix.lon],Math.max(LM.getZoom(),16));else toast('Pas encore de position GPS',2000)};
+}
 /* ---------- export / sauvegarde ---------- */
 const csvC=v=>{v=String(v??'');return /[",;\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v};
 function csv(){
@@ -244,15 +254,51 @@ $('#imp').onchange=async e=>{
     await load();render();toast(n+' trouvailles importées',4000)}
   catch(x){toast('Fichier illisible',4000)}
 };
+
+const crcT=(()=>{const t=[];for(let n=0;n<256;n++){let c=n;for(let k=0;k<8;k++)c=c&1?0xEDB88320^(c>>>1):c>>>1;t[n]=c>>>0}return t})();
+const crc32=u=>{let c=0xFFFFFFFF;for(let i=0;i<u.length;i++)c=crcT[(c^u[i])&255]^(c>>>8);return(c^0xFFFFFFFF)>>>0};
+function zipStore(files){
+  const enc=new TextEncoder(),parts=[],cen=[];let off=0;
+  for(const f of files){
+    const nm=enc.encode(f.name),crc=crc32(f.data),sz=f.data.length;
+    const lh=new DataView(new ArrayBuffer(30));lh.setUint32(0,0x04034b50,true);lh.setUint16(4,20,true);lh.setUint16(6,0x0800,true);lh.setUint16(12,0x21,true);lh.setUint32(14,crc,true);lh.setUint32(18,sz,true);lh.setUint32(22,sz,true);lh.setUint16(26,nm.length,true);
+    parts.push(new Uint8Array(lh.buffer),nm,f.data);
+    const ch=new DataView(new ArrayBuffer(46));ch.setUint32(0,0x02014b50,true);ch.setUint16(4,20,true);ch.setUint16(6,20,true);ch.setUint16(8,0x0800,true);ch.setUint16(14,0x21,true);ch.setUint32(16,crc,true);ch.setUint32(20,sz,true);ch.setUint32(24,sz,true);ch.setUint16(28,nm.length,true);ch.setUint32(42,off,true);
+    cen.push(new Uint8Array(ch.buffer),nm);off+=30+nm.length+sz;
+  }
+  const cs=cen.reduce((s,a)=>s+a.length,0),e=new DataView(new ArrayBuffer(22));
+  e.setUint32(0,0x06054b50,true);e.setUint16(8,files.length,true);e.setUint16(10,files.length,true);e.setUint32(12,cs,true);e.setUint32(16,off,true);
+  return new Blob([...parts,...cen,new Uint8Array(e.buffer)],{type:'application/vnd.google-earth.kmz'});
+}
+const KC={'Pièce':'ff2a8ac4','Artefact':'ff8a7a3a','Merdouille':'ff8a8a8a','':'ff2a8ac4'};
+async function kmz(){
+  toast('Préparation du KMZ…');
+  const x=s=>String(s??'').replace(/]]>/g,']] >'),files=[],enc=new TextEncoder();
+  const groups={};
+  for(const f of finds.filter(f=>f.lat!=null)){
+    let img='';
+    if(f.photo){const n='photos/'+f.id+'.jpg';files.push({name:n,data:new Uint8Array(await f.photo.arrayBuffer())});img=`<img src="${n}" width="320"/><br/>`}
+    const d=[f.period&&'Période : '+f.period,f.material&&'Matériau : '+f.material,f.depth!==''&&f.depth!=null&&'Profondeur : '+f.depth+' cm',f.site&&'Site : '+f.site,f.notes].filter(Boolean).join('<br/>');
+    const nm=f.title||[f.cat,f.period].filter(Boolean).join(' · ')||'Trouvaille';
+    (groups[f.cat||'À classer']??=[]).push(`<Placemark><name>${esc(nm)}</name><description><![CDATA[${img}${x(fmtD(f.ts))}<br/>${x(d)}]]></description><TimeStamp><when>${isoD(f.ts)}</when></TimeStamp><styleUrl>#s${f.cat||''}</styleUrl><Point><coordinates>${f.lon},${f.lat},0</coordinates></Point></Placemark>`);
+  }
+  const styles=Object.keys(KC).map(k=>`<Style id="s${k}"><IconStyle><color>${KC[k]}</color><scale>1.1</scale><Icon><href>http://maps.google.com/mapfiles/kml/pushpin/wht-pushpin.png</href></Icon></IconStyle><LabelStyle><scale>0.8</scale></LabelStyle></Style>`).join('');
+  const body=Object.entries(groups).map(([g,a])=>`<Folder><name>${esc(g)} (${a.length})</name>${a.join('')}</Folder>`).join('');
+  const kml=`<?xml version="1.0" encoding="UTF-8"?>\n<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Carnet de trouvailles</name>${styles}${body}</Document></kml>`;
+  files.unshift({name:'doc.kml',data:enc.encode(kml)});
+  $('#toast').style.display='none';
+  await out('carnet-trouvailles.kmz','application/vnd.google-earth.kmz',zipStore(files));
+}
 function viewExp(){
   return `<p class="note" style="margin-top:0">${finds.length} trouvaille(s), stockées uniquement sur cet iPhone. Fais une sauvegarde de temps en temps.</p>
   <div class="bar"><button class="btn pri" id="x-bk" style="flex:1">Sauvegarde complète (photos)</button></div>
   <div class="bar"><button class="btn" id="x-imp" style="flex:1">Restaurer une sauvegarde</button></div>
+  <div class="bar"><button class="btn pri" id="x-kmz" style="flex:1">Export Google Earth (KMZ)</button></div>
   <div class="bar"><button class="btn" id="x-csv" style="flex:1">Export CSV</button><button class="btn" id="x-gpx" style="flex:1">Export GPX</button></div>
-  <div class="note">Le menu de partage iOS s'ouvre : choisis « Enregistrer dans Fichiers » ou AirDrop vers ton Mac. Le GPX s'importe dans Plans, Google Earth, OsmAnd, etc.</div>`;
+  <div class="note">Le menu de partage iOS s'ouvre : choisis « Enregistrer dans Fichiers » ou AirDrop vers ton Mac. Le KMZ (photos incluses) s'ouvre dans Google Earth Pro.</div>`;
 }
 function bindExp(){
-  $('#x-bk').onclick=backup;$('#x-imp').onclick=()=>$('#imp').click();
+  $('#x-bk').onclick=backup;$('#x-kmz').onclick=kmz;$('#x-imp').onclick=()=>$('#imp').click();
   $('#x-csv').onclick=()=>out('trouvailles.csv','text/csv',csv());$('#x-gpx').onclick=()=>out('trouvailles.gpx','application/gpx+xml',gpx());
 }
 
