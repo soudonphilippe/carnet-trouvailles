@@ -200,11 +200,12 @@ function viewList(){
 }
 function bindList(){bindFilter();document.querySelectorAll('.item').forEach(i=>i.onclick=()=>openEdit(i.dataset.id))}
 const FER='https://geoservices.wallonie.be/arcgis/rest/services/CARTES_ANCIENNES/FERRARIS/MapServer/export';
-let LM=null,mapView=null,opa=70;
+let LM=null,mapView=null,opa=70,ferOn=(()=>{try{return localStorage.getItem('ferOn')!=='0'}catch(e){return true}})();
 function viewMap(){
   return filterBar()+`<div id="map" style="height:60vh;border-radius:12px;border:1px solid var(--line)"></div>
-  <div class="bar" style="margin-top:8px;align-items:center"><label style="flex:1">Carte Ferraris : opacité<input id="op" type="range" min="0" max="100" value="${opa}"></label><button class="btn" id="me">📍 Moi</button></div>
-  <div class="note">La carte demande du réseau. Fond OpenStreetMap + Ferraris (Wallonie, © SPW).</div>`;
+  <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${ferOn?'pri':''}" id="fer">Ferraris ${ferOn?'ON':'OFF'}</button>${ferOn?`<label style="flex:1">Opacité<input id="op" type="range" min="0" max="100" value="${opa}"></label>`:'<span style="flex:1"></span>'}<button class="btn" id="me">📍 Moi</button></div>
+  <div class="note" id="mapinfo"></div>
+  <div class="note">La carte demande du réseau. Fond topographique (© OpenTopoMap, © OpenStreetMap), Ferraris (Wallonie, © SPW).</div>`;
 }
 function bindMap(){
   bindFilter();
@@ -217,12 +218,14 @@ function bindMap(){
   const pts=filtered().filter(f=>f.lat!=null);
   const v=mapView||(fix?{c:[fix.lat,fix.lon],z:16}:pts.length?{c:[pts[0].lat,pts[0].lon],z:15}:{c:[50.65,5.6],z:11});
   LM=L.map('map').setView(v.c,v.z);
-  L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png',{maxZoom:19,attribution:'© OpenStreetMap'}).addTo(LM);
-  const fer=new L.TileLayer.ArcExport(FER,{opacity:opa/100,maxZoom:19,attribution:'Ferraris © SPW'}).addTo(LM);
+  L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,maxNativeZoom:17,subdomains:'abc',attribution:'© OpenTopoMap, © OpenStreetMap'}).addTo(LM);
+  let fer=null;if(ferOn)fer=new L.TileLayer.ArcExport(FER,{opacity:opa/100,maxZoom:19,attribution:'Ferraris © SPW'}).addTo(LM);
   pts.forEach(f=>L.circleMarker([f.lat,f.lon],{radius:10,color:'#fff',weight:2,fillColor:CATS[f.cat]||'#c48a2a',fillOpacity:1}).addTo(LM).on('click',()=>openEdit(f.id)));
   if(fix)L.circleMarker([fix.lat,fix.lon],{radius:7,color:'#fff',weight:3,fillColor:'#2a7be4',fillOpacity:1}).addTo(LM);
   LM.on('moveend',()=>{const c=LM.getCenter();mapView={c:[c.lat,c.lng],z:LM.getZoom()}});
-  $('#op').oninput=e=>{opa=+e.target.value;fer.setOpacity(opa/100)};
+  if($('#op'))$('#op').oninput=e=>{opa=+e.target.value;if(fer)fer.setOpacity(opa/100)};
+  $('#fer').onclick=()=>{ferOn=!ferOn;try{localStorage.setItem('ferOn',ferOn?'1':'0')}catch(e){}render()};
+  $('#mapinfo').textContent=pts.length+' point(s) sur la carte, '+finds.length+' au total'+(finds.length-finds.filter(f=>f.lat!=null).length?' ('+(finds.length-finds.filter(f=>f.lat!=null).length)+' sans GPS)':'');
   $('#me').onclick=()=>{if(fix)LM.setView([fix.lat,fix.lon],Math.max(LM.getZoom(),16));else toast('Pas encore de position GPS',2000)};
 }
 /* ---------- export / sauvegarde ---------- */
