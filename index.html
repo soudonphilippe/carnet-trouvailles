@@ -61,6 +61,7 @@ a{color:var(--acc)}
 <div id="toast"></div>
 <div id="fabs"><button id="junk" type="button">MERDOUILLE</button><button id="fab" type="button">📍 TROUVAILLE</button></div>
 <input id="cam" type="file" accept="image/*" capture="environment" hidden>
+<input id="cam2" type="file" accept="image/*" capture="environment" hidden>
 <input id="imp" type="file" accept="application/json,.json" hidden>
 <div id="sheet"></div>
 
@@ -77,8 +78,10 @@ let samples=[],DB,finds=[],tab='list',filt={q:'',cat:'',per:'',site:''},urls={},
 const openDB=()=>new Promise((res,rej)=>{const r=indexedDB.open('carnet',1);r.onupgradeneeded=()=>r.result.createObjectStore('finds',{keyPath:'id'});r.onsuccess=()=>res(r.result);r.onerror=()=>rej(r.error)});
 const tx=(m,fn)=>new Promise((res,rej)=>{const t=DB.transaction('finds',m),r=fn(t.objectStore('finds'));t.oncomplete=()=>res(r&&r.result);t.onerror=()=>rej(t.error);t.onabort=()=>rej(t.error)});
 const dbAll=()=>tx('readonly',s=>s.getAll()),dbPut=f=>tx('readwrite',s=>s.put(f)).then(r=>{syncSoon();return r}),dbDel=id=>tx('readwrite',s=>s.delete(id)).then(r=>{syncSoon();return r});
-async function load(){finds=(await dbAll()).sort((a,b)=>b.ts-a.ts)}
-function purl(f){if(!f.photo)return'';return urls[f.id]||(urls[f.id]=URL.createObjectURL(f.photo))}
+async function load(){finds=(await dbAll()).sort((a,b)=>b.ts-a.ts);finds.forEach(f=>{if(!f.photos)f.photos=f.photo?[f.photo]:[];delete f.photo})}
+const ub=new WeakMap(),tm=new WeakMap(),bu=b=>{let u=ub.get(b);if(!u){u=URL.createObjectURL(b);ub.set(b,u)}return u};
+function purl(f,i=0){const b=(f.photos||[])[i];return b?bu(b):''}
+let curCollect=null,addPhotoFor=null;
 
 /* ---------- GPS ---------- */
 function showGps(){
@@ -117,7 +120,7 @@ function shrink(file){
 /* ---------- création ---------- */
 async function newFind(fx,ts,photo,junk){
   const f={id:ts.toString(36)+Math.random().toString(36).slice(2,5),ts,title:'',cat:junk?'Merdouille':'',material:'',period:'',depth:'',vdi:'',
-    site:(finds[0]&&finds[0].site)||'',lat:fx?fx.lat:null,lon:fx?fx.lon:null,acc:fx?fx.acc:null,notes:'',photo:photo||null};
+    site:(finds[0]&&finds[0].site)||'',lat:fx?fx.lat:null,lon:fx?fx.lon:null,acc:fx?fx.acc:null,notes:'',photos:photo?[photo]:[]};
   await dbPut(f);await load();render();
   const msg=(junk?'✅ Merdouille ':'✅ Trouvaille ')+(fx?'enregistrée (±'+Math.round(fx.acc)+' m)'+(fx.acc>25?' ⚠️ précision faible':''):'enregistrée');
   if(!fx)toast('⚠️ Enregistrée SANS position GPS',5000,junk?f.id:null);
@@ -135,15 +138,37 @@ $('#cam').onchange=async e=>{
   let photo=null;try{photo=await shrink(file)}catch(x){photo=file}
   await newFind(fx,p.ts,photo,false);
 };
+$('#cam2').onchange=async e=>{
+  const file=e.target.files[0];e.target.value='';if(!file||!addPhotoFor)return;
+  const id=addPhotoFor;addPhotoFor=null;const f=finds.find(x=>x.id===id);if(!f)return;
+  let b;try{b=await shrink(file)}catch(x){b=file}
+  (f.photos=f.photos||[]).push(b);await dbPut(f);await load();render();openEdit(id);toast('Photo ajoutée ('+f.photos.length+')',2000);
+};
 $('#junk').onclick=async()=>{const ts=Date.now();toast('Mesure GPS…');let fx=await settle(ts-8000,8,4000)||await oneShot();await newFind(fx,ts,null,true)};
 
 /* ---------- édition ---------- */
 function chipRow(field,vals,cur){return `<div class="chips" data-f="${field}">${vals.map(v=>`<button type="button" class="chip ${cur===v?'on':''}" data-v="${esc(v)}">${field==='cat'&&EMOJI[v]?EMOJI[v]+' ':''}${esc(v)}</button>`).join('')}</div>`}
+function photoStrip(f){
+  const P=f.photos||[];
+  return (P[0]?`<img class="ph" data-i="0" src="${bu(P[0])}" alt="" style="width:100%;max-height:260px;object-fit:cover;border-radius:12px;margin-bottom:6px">`:'')+
+  (P.length>1?`<div style="display:flex;gap:6px;overflow-x:auto;margin-bottom:6px">${P.slice(1).map((b,i)=>`<img class="ph" data-i="${i+1}" src="${bu(b)}" alt="" style="width:72px;height:72px;object-fit:cover;border-radius:8px;flex:none">`).join('')}</div>`:'')+
+  `<button class="btn" id="e-addph" type="button" style="width:100%;margin-bottom:6px">📷 Ajouter une photo${P.length?' ('+P.length+')':''}</button>`;
+}
+function lightbox(f,i){
+  const b=(f.photos||[])[i];if(!b)return;
+  const o=document.createElement('div');o.style.cssText='position:fixed;inset:0;background:rgba(0,0,0,.92);z-index:50;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:12px;padding:12px';
+  o.innerHTML=`<img src="${bu(b)}" style="max-width:100%;max-height:75vh;border-radius:8px"><div class="bar"><button class="btn" id="lb-x">Fermer</button><button class="btn bad" id="lb-d">Supprimer la photo</button></div>`;
+  document.body.appendChild(o);
+  o.querySelector('#lb-x').onclick=()=>o.remove();
+  let armed=false;
+  o.querySelector('#lb-d').onclick=async e=>{if(!armed){armed=true;e.target.textContent='Confirmer';return}
+    if(curCollect)curCollect();f.photos.splice(i,1);await dbPut(f);await load();o.remove();openEdit(f.id)};
+}
 function openEdit(id){
   const f=finds.find(x=>x.id===id);if(!f)return;
   const opt=(a,v)=>a.map(x=>`<option ${v===x?'selected':''}>${x}</option>`).join('');
   $('#sheet').innerHTML=`<div class="in">
-  ${f.photo?`<img src="${purl(f)}" alt="" style="width:100%;max-height:280px;object-fit:cover;border-radius:12px;margin-bottom:8px">`:''}
+  ${photoStrip(f)}
   <div class="m">${fmtD(f.ts)}${f.acc!=null?' · précision ±'+Math.round(f.acc)+' m':''}${f.lat==null?' · ⚠️ sans GPS':''}</div>
   <div class="h">Type</div>${chipRow('cat',Object.keys(CATS),f.cat)}
   <div class="h">Période</div>${chipRow('period',PERIODS,f.period)}
@@ -165,13 +190,16 @@ function openEdit(id){
   let armed=false;
   $('#e-del').onclick=async()=>{if(!armed){armed=true;$('#e-del').textContent='Confirmer';return}
     await dbDel(f.id);if(urls[f.id]){URL.revokeObjectURL(urls[f.id]);delete urls[f.id]}await load();closeEdit()};
-  $('#e-ok').onclick=async()=>{
+  const collect=()=>{
     const num=v=>v===''?'':Number(v),co=v=>{const n=parseFloat(String(v).replace(',','.'));return isFinite(n)?n:null};
     const la=co($('#e-lat').value),lo=co($('#e-lon').value);
     Object.assign(f,{title:$('#e-title').value.trim(),material:$('#e-mat').value,depth:num($('#e-dep').value),vdi:num($('#e-vdi').value),
       site:$('#e-site').value.trim(),notes:$('#e-notes').value.trim(),lat:la!=null&&lo!=null?la:null,lon:la!=null&&lo!=null?lo:null});
-    await dbPut(f);await load();closeEdit();
   };
+  curCollect=collect;
+  document.querySelectorAll('#sheet .ph').forEach(i=>i.onclick=()=>lightbox(f,+i.dataset.i));
+  $('#e-addph').onclick=()=>{collect();addPhotoFor=f.id;$('#cam2').click()};
+  $('#e-ok').onclick=async()=>{collect();await dbPut(f);await load();closeEdit()};
 }
 function closeEdit(){$('#sheet').style.display='none';$('#sheet').innerHTML='';render()}
 
@@ -194,7 +222,7 @@ function viewList(){
   const L=filtered();
   let h=filterBar();
   if(!L.length)h+=`<div class="empty">${finds.length?'Aucun résultat.':'Aucune trouvaille.<br>Appuie sur TROUVAILLE.'}</div>`;
-  h+=L.map(f=>`<div class="item" data-id="${esc(f.id)}">${f.photo?`<img src="${purl(f)}" alt="">`:''}
+  h+=L.map(f=>`<div class="item" data-id="${esc(f.id)}">${(f.photos||[]).length?`<div style="position:relative;flex:none"><img src="${purl(f)}" alt="">${f.photos.length>1?`<span class="tag" style="position:absolute;right:3px;bottom:3px;background:#000b;margin:0">${f.photos.length}</span>`:''}</div>`:''}
   <div style="min-width:0"><div class="t"><span class="tag" style="background:${CATS[f.cat]||'#c48a2a'}">${f.cat&&EMOJI[f.cat]?EMOJI[f.cat]+' ':''}${esc(f.cat||'À classer')}</span>${esc(f.title||f.period||'')}</div>
   <div class="m">${[fmtD(f.ts),f.title?f.period:'',f.site,f.material,f.depth!==''&&f.depth!=null?f.depth+' cm':''].filter(Boolean).map(esc).join(' · ')}</div>
   <div class="m">${f.lat!=null?'📍 '+fmtC(f):'⚠️ sans GPS'}</div></div></div>`).join('');
@@ -253,14 +281,14 @@ async function out(name,type,data){
 const b2d=b=>new Promise(r=>{const x=new FileReader();x.onload=()=>r(x.result);x.readAsDataURL(b)});
 async function backup(){
   toast('Préparation…');
-  const arr=[];for(const f of finds)arr.push({...f,photo:f.photo?await b2d(f.photo):null});
+  const arr=[];for(const f of finds)arr.push({...f,photos:await Promise.all((f.photos||[]).map(b2d))});
   $('#toast').style.display='none';
   await out('carnet-sauvegarde-'+new Date().toISOString().slice(0,10)+'.json','application/json',JSON.stringify(arr));
 }
 $('#imp').onchange=async e=>{
   const file=e.target.files[0];e.target.value='';if(!file)return;
   try{const arr=JSON.parse(await file.text());let n=0;
-    for(const f of arr){if(!f.id||!f.ts)continue;if(f.photo)f.photo=await (await fetch(f.photo)).blob();await dbPut(f);n++}
+    for(const f of arr){if(!f.id||!f.ts)continue;if(f.photo&&!f.photos){f.photos=[f.photo]}delete f.photo;f.photos=await Promise.all((f.photos||[]).map(async d=>await (await fetch(d)).blob()));await dbPut(f);n++}
     await load();render();toast(n+' trouvailles importées',4000)}
   catch(x){toast('Fichier illisible',4000)}
 };
@@ -296,7 +324,7 @@ async function kmlDoc(imgFor){
 async function kmz(){
   toast('Préparation du KMZ…');
   const files=[],enc=new TextEncoder();
-  const kml=await kmlDoc(async f=>{if(!f.photo)return'';const n='photos/'+f.id+'.jpg';files.push({name:n,data:new Uint8Array(await f.photo.arrayBuffer())});return `<img src="${n}" width="320"/><br/>`});
+  const kml=await kmlDoc(async f=>{const P=f.photos||[];let h='';for(let i=0;i<P.length;i++){const n='photos/'+f.id+'_'+i+'.jpg';files.push({name:n,data:new Uint8Array(await P[i].arrayBuffer())});h+=`<img src="${n}" width="320"/><br/>`}return h});
   files.unshift({name:'doc.kml',data:enc.encode(kml)});
   $('#toast').style.display='none';
   await out('carnet-trouvailles.kmz','application/vnd.google-earth.kmz',zipStore(files));
@@ -313,7 +341,7 @@ function thumb(blob){
       c.getContext('2d').drawImage(img,0,0,c.width,c.height);URL.revokeObjectURL(u);res(c.toDataURL('image/jpeg',.6))};
     img.onerror=()=>res('');img.src=u});
 }
-const thumbImg=async f=>{if(!f.photo)return'';if(thumbs[f.id]===undefined)thumbs[f.id]=await thumb(f.photo);return thumbs[f.id]?`<img src="${thumbs[f.id]}" width="240"/><br/>`:''};
+const thumbImg=async f=>{const b=(f.photos||[])[0];if(!b)return'';let d=tm.get(b);if(d===undefined){d=await thumb(b);tm.set(b,d)}return d?`<img src="${d}" width="240"/><br/>${(f.photos.length>1?f.photos.length+' photos<br/>':'')}`:''};
 async function ghApi(method,path,body){
   const r=await fetch('https://api.github.com'+path,{method,headers:{Authorization:'Bearer '+gh.token,Accept:'application/vnd.github+json','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined});
   if(!r.ok)throw new Error(String(r.status));return r.json();
