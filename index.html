@@ -232,13 +232,16 @@ function bindList(){bindFilter();document.querySelectorAll('.item').forEach(i=>i
 const FER='https://geoservices.wallonie.be/arcgis/rest/services/CARTES_ANCIENNES/FERRARIS/MapServer/export';
 const LID='https://geoservices.wallonie.be/arcgis/rest/services/RELIEF/WALLONIE_MNT_2021_2022_HILLSHADE/MapServer/export';
 let lidOn=(()=>{try{return localStorage.getItem('lidOn')==='1'}catch(e){return false}})(),opl=60;
+const ARC='https://geoservices.wallonie.be/arcgis/rest/services/AMENAGEMENT_TERRITOIRE/CAW/MapServer/export';
+let arcOn=(()=>{try{return localStorage.getItem('arcOn')==='1'}catch(e){return false}})(),opc=60;
 let LM=null,mapView=null,opa=70,ferOn=(()=>{try{return localStorage.getItem('ferOn')!=='0'}catch(e){return true}})();
 function viewMap(){
   return filterBar()+`<div id="map" style="height:60vh;border-radius:12px;border:1px solid var(--line)"></div>
   <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${ferOn?'pri':''}" id="fer">Ferraris ${ferOn?'ON':'OFF'}</button>${ferOn?`<label style="flex:1">Opacité<input id="op" type="range" min="0" max="100" value="${opa}"></label>`:'<span style="flex:1"></span>'}<button class="btn" id="me">📍 Moi</button></div>
   <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${lidOn?'pri':''}" id="lid">Lidar ${lidOn?'ON':'OFF'}</button>${lidOn?`<label style="flex:1">Opacité<input id="opl" type="range" min="0" max="100" value="${opl}"></label>`:'<span style="flex:1"></span>'}</div>
+  <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${arcOn?'pri':''}" id="arc">Archéo ${arcOn?'ON':'OFF'}</button>${arcOn?`<label style="flex:1">Opacité<input id="opc" type="range" min="0" max="100" value="${opc}"></label>`:'<span style="flex:1"></span>'}</div>
   <div class="note" id="mapinfo"></div>
-  <div class="note">La carte demande du réseau. Fond topographique (© OpenTopoMap, © OpenStreetMap), Ferraris et relief Lidar (Wallonie, © SPW).</div>`;
+  <div class="note">La carte demande du réseau. Fond topographique (© OpenTopoMap, © OpenStreetMap), Ferraris et relief Lidar, carte archéologique (Wallonie, © SPW).</div>`;
 }
 function bindMap(){
   bindFilter();
@@ -253,6 +256,7 @@ function bindMap(){
   LM=L.map('map').setView(v.c,v.z);
   L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,maxNativeZoom:17,subdomains:'abc',attribution:'© OpenTopoMap, © OpenStreetMap'}).addTo(LM);
   let lid=null;if(lidOn)lid=new L.TileLayer.ArcExport(LID,{opacity:opl/100,maxZoom:19,attribution:'Lidar © SPW'}).addTo(LM);
+  let arc=null;if(arcOn)arc=new L.TileLayer.ArcExport(ARC,{opacity:opc/100,maxZoom:19,attribution:'Carte archéologique © SPW'}).addTo(LM);
   let fer=null;if(ferOn)fer=new L.TileLayer.ArcExport(FER,{opacity:opa/100,maxZoom:19,attribution:'Ferraris © SPW'}).addTo(LM);
   let mErr='';
   try{
@@ -265,6 +269,8 @@ function bindMap(){
   if($('#op'))$('#op').oninput=e=>{opa=+e.target.value;if(fer)fer.setOpacity(opa/100)};
   if($('#opl'))$('#opl').oninput=e=>{opl=+e.target.value;if(lid)lid.setOpacity(opl/100)};
   $('#lid').onclick=()=>{lidOn=!lidOn;try{localStorage.setItem('lidOn',lidOn?'1':'0')}catch(e){}render()};
+  if($('#opc'))$('#opc').oninput=e=>{opc=+e.target.value;if(arc)arc.setOpacity(opc/100)};
+  $('#arc').onclick=()=>{arcOn=!arcOn;try{localStorage.setItem('arcOn',arcOn?'1':'0')}catch(e){}render()};
   $('#fer').onclick=()=>{ferOn=!ferOn;try{localStorage.setItem('ferOn',ferOn?'1':'0')}catch(e){}render()};
   $('#mapinfo').textContent=pts.length+' point(s) sur la carte, '+finds.length+' au total'+(finds.length-finds.filter(f=>f.lat!=null).length?' ('+(finds.length-finds.filter(f=>f.lat!=null).length)+' sans GPS)':'')+(fix?' · position ±'+Math.round(fix.acc)+' m':' · pas de position')+mErr;
   $('#me').onclick=()=>{if(fix)LM.setView([fix.lat,fix.lon],Math.max(LM.getZoom(),16));else toast('Pas encore de position GPS',2000)};
