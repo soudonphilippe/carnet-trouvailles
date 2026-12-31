@@ -62,6 +62,7 @@ a{color:var(--acc)}
 <div id="fabs"><button id="junk" type="button">MERDOUILLE</button><button id="fab" type="button">📍 TROUVAILLE</button></div>
 <input id="cam" type="file" accept="image/*" capture="environment" hidden>
 <input id="cam2" type="file" accept="image/*" capture="environment" hidden>
+<input id="kmlf" type="file" accept=".kmz,.kml,application/vnd.google-earth.kmz,application/vnd.google-earth.kml+xml" hidden>
 <input id="imp" type="file" accept="application/json,.json" hidden>
 <div id="sheet"></div>
 
@@ -236,7 +237,7 @@ const ARC='https://geoservices.wallonie.be/arcgis/rest/services/AMENAGEMENT_TERR
 let arcOn=(()=>{try{return localStorage.getItem('arcOn')==='1'}catch(e){return false}})(),opc=60;
 let LM=null,mapView=null,opa=70,ferOn=(()=>{try{return localStorage.getItem('ferOn')!=='0'}catch(e){return true}})();
 function viewMap(){
-  return filterBar()+`<div id="map" style="height:60vh;border-radius:12px;border:1px solid var(--line)"></div>
+  return filterBar()+kmlMenu()+`<div id="map" style="height:60vh;border-radius:12px;border:1px solid var(--line)"></div>
   <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${ferOn?'pri':''}" id="fer">Ferraris ${ferOn?'ON':'OFF'}</button>${ferOn?`<label style="flex:1">Opacité<input id="op" type="range" min="0" max="100" value="${opa}"></label>`:'<span style="flex:1"></span>'}<button class="btn" id="me">📍 Moi</button></div>
   <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${lidOn?'pri':''}" id="lid">Lidar ${lidOn?'ON':'OFF'}</button>${lidOn?`<label style="flex:1">Opacité<input id="opl" type="range" min="0" max="100" value="${opl}"></label>`:'<span style="flex:1"></span>'}</div>
   <div class="bar" style="margin-top:8px;align-items:center"><button class="btn ${arcOn?'pri':''}" id="arc">Archéo ${arcOn?'ON':'OFF'}</button>${arcOn?`<label style="flex:1">Opacité<input id="opc" type="range" min="0" max="100" value="${opc}"></label>`:'<span style="flex:1"></span>'}</div>
@@ -253,7 +254,7 @@ function bindMap(){
     return this._url+'?f=image&format=png32&transparent=true&bboxSR=3857&imageSR=3857&size='+sz.x+','+sz.y+'&bbox='+[a.x,b.y,b.x,a.y].join(',');}});
   const pts=filtered().filter(f=>f.lat!=null);
   const v=mapView||(fix?{c:[fix.lat,fix.lon],z:16}:pts.length?{c:[pts[0].lat,pts[0].lon],z:15}:{c:[50.65,5.6],z:11});
-  LM=L.map('map').setView(v.c,v.z);
+  LM=L.map('map').setView(v.c,v.z);KG=L.layerGroup().addTo(LM);
   L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png',{maxZoom:17,maxNativeZoom:17,subdomains:'abc',attribution:'© OpenTopoMap, © OpenStreetMap'}).addTo(LM);
   let lid=null;if(lidOn)lid=new L.TileLayer.ArcExport(LID,{opacity:opl/100,maxZoom:19,attribution:'Lidar © SPW'}).addTo(LM);
   let arc=null;if(arcOn)arc=new L.TileLayer.ArcExport(ARC,{opacity:opc/100,maxZoom:19,attribution:'Carte archéologique © SPW'}).addTo(LM);
@@ -265,6 +266,7 @@ function bindMap(){
     pts.forEach(f=>L.marker([f.lat,f.lon],{icon:emo(f)}).addTo(LM).on('click',()=>openEdit(f.id)));
     if(fix)L.marker([fix.lat,fix.lon],{icon:dot('#2a7be4',10),interactive:false,zIndexOffset:-500}).addTo(LM);
   }catch(e){mErr=' · erreur marqueurs : '+e.message}
+  drawK();bindK();
   LM.on('moveend',()=>{const c=LM.getCenter();mapView={c:[c.lat,c.lng],z:LM.getZoom()}});
   if($('#op'))$('#op').oninput=e=>{opa=+e.target.value;if(fer)fer.setOpacity(opa/100)};
   if($('#opl'))$('#opl').oninput=e=>{opl=+e.target.value;if(lid)lid.setOpacity(opl/100)};
@@ -393,17 +395,101 @@ function viewExp(){
   ${gh?`<div class="note">${esc(syncMsg||'☁︎ synchro active')}</div><div class="bar"><button class="btn pri" id="g-link" style="flex:1">Lien Google Earth (à ouvrir une fois sur le Mac)</button><button class="btn" id="g-off">Désactiver</button></div>`
   :`<div class="note">1) <a href="https://github.com/settings/tokens/new?scopes=gist&description=Carnet%20trouvailles">Crée un jeton GitHub</a> (case « gist » seule, durée « No expiration »). 2) Colle-le ici :</div><div class="bar"><input id="g-tok" autocomplete="off" autocapitalize="off" placeholder="ghp_…"><button class="btn pri" id="g-on">Activer</button></div>
   <div class="note">Les positions sont envoyées dans un gist GitHub <b>secret</b> : invisible dans les recherches, mais lisible par quiconque connaît son lien.</div>`}
+  <div class="h">Couches Google Earth (points, tracés, polygones)</div>
+  <div class="bar"><button class="btn" id="x-kml" style="flex:1">Importer un KML / KMZ</button></div>
+  <div class="note">${KL?`Importé : ${esc(KL.name||'')} (${KL.count} éléments, le ${new Date(KL.at).toLocaleDateString('fr-BE')}). Elles s'activent dans l'onglet Carte. Réimporter remplace tout.`:'Photos et images superposées du fichier : ignorées.'}</div>
   <div class="h">Fichier complet</div>
   <div class="bar"><button class="btn" id="x-kmz" style="flex:1">Export Google Earth (KMZ avec photos)</button></div>
   <div class="bar"><button class="btn" id="x-csv" style="flex:1">Export CSV</button><button class="btn" id="x-gpx" style="flex:1">Export GPX</button></div>
   <div class="note">Le menu de partage iOS s'ouvre : choisis « Enregistrer dans Fichiers » ou AirDrop vers ton Mac. Le KMZ (photos incluses) s'ouvre dans Google Earth Pro.</div>`;
 }
 function bindExp(){
-  $('#x-bk').onclick=backup;$('#x-kmz').onclick=kmz;
+  $('#x-bk').onclick=backup;$('#x-kml').onclick=()=>$('#kmlf').click();$('#x-kmz').onclick=kmz;
   if(gh){$('#g-link').onclick=geLink;$('#g-off').onclick=disableSync}
   else $('#g-on').onclick=()=>{const t=$('#g-tok').value.trim();if(t)enableSync(t)};$('#x-imp').onclick=()=>$('#imp').click();
   $('#x-csv').onclick=()=>out('trouvailles.csv','text/csv',csv());$('#x-gpx').onclick=()=>out('trouvailles.gpx','application/gpx+xml',gpx());
 }
+
+/* ---------- couches KML importées (points, tracés, polygones) ---------- */
+let KL=(()=>{try{return JSON.parse(localStorage.getItem('kl')||'null')}catch(e){return null}})();
+let kSel=(()=>{try{return new Set(JSON.parse(localStorage.getItem('klSel')||'[]'))}catch(e){return new Set()}})(),kOpen=false,KG=null;
+const kSave=()=>{try{localStorage.setItem('klSel',JSON.stringify([...kSel]))}catch(e){}};
+const KI=()=>L.divIcon({className:'',iconSize:[14,14],iconAnchor:[7,7],html:'<div style="width:14px;height:14px;border-radius:50%;background:#7b4fd0;border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.7);box-sizing:border-box"></div>'});
+async function unzipKml(buf){
+  const u=new Uint8Array(buf),dv=new DataView(buf),dec=new TextDecoder();
+  if(u[0]===0x3c||(u[0]===0xef&&u[1]===0xbb))return dec.decode(u);
+  let e=u.length-22;while(e>=0&&dv.getUint32(e,true)!==0x06054b50)e--;
+  if(e<0)throw new Error('fichier illisible');
+  const n=dv.getUint16(e+10,true);let p=dv.getUint32(e+16,true);
+  for(let i=0;i<n;i++){
+    const m=dv.getUint16(p+10,true),cs=dv.getUint32(p+20,true),nl=dv.getUint16(p+28,true),el=dv.getUint16(p+30,true),cl=dv.getUint16(p+32,true),off=dv.getUint32(p+42,true);
+    const name=dec.decode(u.subarray(p+46,p+46+nl));p+=46+nl+el+cl;
+    if(/\.kml$/i.test(name)&&!name.includes('/')){
+      const lo=off+30+dv.getUint16(off+26,true)+dv.getUint16(off+28,true),raw=u.subarray(lo,lo+cs);
+      if(m===0)return dec.decode(raw);
+      if(typeof DecompressionStream==='undefined')throw new Error('iOS trop ancien pour un KMZ : envoie le .kml');
+      return dec.decode(await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+    }
+  }
+  throw new Error('pas de KML dans le fichier');
+}
+function parseKml(txt){
+  const d=new DOMParser().parseFromString(txt,'application/xml');
+  if(d.querySelector('parsererror'))throw new Error('KML invalide');
+  const ch=(el,t)=>[...el.children].filter(c=>c.localName===t)[0];
+  const nm=el=>{const x=ch(el,'name');return x?x.textContent.trim():''};
+  const rd=v=>Math.round(v*1e6)/1e6;
+  const co=s=>s.trim().split(/\s+/).map(t=>{const a=t.split(',');return [rd(+a[1]),rd(+a[0])]}).filter(a=>isFinite(a[0])&&isFinite(a[1]));
+  const T={Point:'p',LineString:'l',Polygon:'g'};let id=0,count=0;
+  function walk(el){
+    const node={id:id++,n:nm(el),k:[],g:[],tot:0};
+    for(const c of el.children){
+      if(c.localName==='Folder'||c.localName==='Document'){const k=walk(c);if(k.tot)node.k.push(k)}
+      else if(c.localName==='Placemark'){
+        const t=nm(c),x=ch(c,'description'),ds=x?x.textContent.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,200):'';
+        c.querySelectorAll('Point,LineString,Polygon').forEach(g=>{
+          const cc=g.querySelector('coordinates');if(!cc)return;const pts=co(cc.textContent);if(!pts.length)return;
+          const o={t:T[g.localName],n:t,c:g.localName==='Point'?pts[0]:pts};if(ds&&ds!==t)o.d=ds;node.g.push(o);count++;
+        });
+      }
+    }
+    node.tot=node.g.length+node.k.reduce((a,k)=>a+k.tot,0);return node;
+  }
+  const root=walk(d.documentElement.localName==='kml'?(d.querySelector('Document')||d.documentElement):d.documentElement);
+  if(!count)throw new Error('aucun point, tracé ou polygone trouvé');
+  return {root,count,at:Date.now()};
+}
+const kEach=(n,f)=>{f(n);n.k.forEach(c=>kEach(c,f))};
+function kTop(){let t=KL.root;while(t.k.length===1&&!t.g.length)t=t.k[0];return t}
+function kRows(n,d){return n.k.map(c=>`<label style="display:flex;gap:10px;align-items:center;padding:7px 0 7px ${d*16}px"><input type="checkbox" data-k="${c.id}" ${kSel.has(c.id)?'checked':''} style="width:22px;height:22px;flex:none"><span>${esc(c.n||'(sans nom)')} <span style="color:var(--mut)">${c.tot}</span></span></label>`+kRows(c,d+1)).join('')}
+function kmlMenu(){
+  if(!KL)return `<div class="note">Couches Google Earth : aucune. Importe un fichier KML/KMZ dans l'onglet Export.</div>`;
+  const t=kTop();
+  return `<details id="kd" ${kOpen?'open':''}><summary>Couches Google Earth ▾ (${KL.count})</summary><div id="kbox" style="max-height:42vh;overflow:auto;border:1px solid var(--line);border-radius:10px;padding:4px 12px">${t.g.length?`<label style="display:flex;gap:10px;align-items:center;padding:7px 0"><input type="checkbox" data-k="${t.id}" ${kSel.has(t.id)?'checked':''} style="width:22px;height:22px;flex:none"><span>${esc(t.n||'Éléments')} <span style="color:var(--mut)">${t.g.length}</span></span></label>`:''}${kRows(t,0)}</div></details>`;
+}
+function drawK(){
+  if(!KG||!KL)return;KG.clearLayers();const rc=L.canvas({padding:.5}),ic=KI();
+  const pop=g=>'<b>'+esc(g.n||'')+'</b>'+(g.d?'<br>'+esc(g.d):'');
+  kEach(KL.root,n=>{if(!kSel.has(n.id))return;n.g.forEach(g=>{
+    if(g.t==='p')L.marker(g.c,{icon:ic,zIndexOffset:-100}).bindPopup(pop(g)).addTo(KG);
+    else if(g.t==='l')L.polyline(g.c,{color:'#e4572e',weight:4,opacity:.9,renderer:rc}).bindPopup(pop(g)).addTo(KG);
+    else L.polygon(g.c,{color:'#7b4fd0',weight:3,fillOpacity:.2,renderer:rc}).bindPopup(pop(g)).addTo(KG);
+  })});
+}
+function bindK(){
+  const kd=$('#kd');if(!kd)return;kd.ontoggle=()=>{kOpen=kd.open};
+  document.querySelectorAll('#kbox input').forEach(b=>b.onchange=()=>{
+    const id=+b.dataset.k,on=b.checked;let node=null;kEach(KL.root,n=>{if(n.id===id)node=n});
+    const pts=[];kEach(node,n=>{if(on){kSel.add(n.id);n.g.forEach(g=>pts.push(...(g.t==='p'?[g.c]:g.c)))}else kSel.delete(n.id)});
+    kSave();document.querySelectorAll('#kbox input').forEach(x=>x.checked=kSel.has(+x.dataset.k));drawK();
+    if(on&&pts.length){const bb=L.latLngBounds(pts);if(!LM.getBounds().intersects(bb))LM.fitBounds(bb,{maxZoom:17,padding:[20,20]})}
+  });
+}
+$('#kmlf').onchange=async e=>{
+  const f=e.target.files[0];e.target.value='';if(!f)return;
+  try{const kl=parseKml(await unzipKml(await f.arrayBuffer()));kl.name=f.name;localStorage.setItem('kl',JSON.stringify(kl));KL=kl;kSel=new Set();kSave();toast('✅ '+kl.count+' éléments importés',3000);render()}
+  catch(err){toast('Échec : '+(err.message||err),5000)}
+};
 
 /* ---------- rendu ---------- */
 function render(){
